@@ -344,7 +344,7 @@ column_thickness <- column_totals |>
 head(column_thickness)
 ```
 
-    ## # A tibble: 6 x 5
+    ## # A tibble: 6 × 5
     ##   col_id Precambrian Paleozoic Mesozoic Cenozoic
     ##    <dbl>       <dbl>     <dbl>    <dbl>    <dbl>
     ## 1      2          NA     2421.       NA       NA
