@@ -435,7 +435,7 @@ zoom in or out by editing four numbers.
 
 ``` r
 laea <- "+proj=laea +lat_0=35 +lon_0=-100 +datum=WGS84"
-map_xlim <- c(-4000000, 4000000)
+map_xlim <- c(-4500000, 4500000)
 map_ylim <- c(-3100000, 5900000)
 
 world <- ne_countries(scale = "medium", returnclass = "sf")
