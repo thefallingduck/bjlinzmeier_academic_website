@@ -56,7 +56,7 @@ The `/columns` route returns one polygon for each column. Using
 `format=geojson_bare` returns GeoJSON that `read_sf()` can read
 directly. The `projects` variable selects Macrostrat projects, which
 cover broad regions. I use projects 1 and 7, but you can change these
-IDs.
+IDs. These projects generally cover the main Macrostrat project data.
 
 The download is saved to a local file the first time the code runs.
 After that the code reads the saved copy so we are not calling the API
@@ -104,7 +104,7 @@ ages in millions of years (`t_age`, `b_age`), the thickness, the rock
 types in the unit, and the units directly above and below it. Macrostrat
 stores both a maximum (`max_thick`) and a minimum (`min_thick`)
 thickness for each unit. I use the maximum here. To use the minimum,
-change `thickness_field`.
+change `thickness_field`. Some of the Precambrian rocks may not have a minimum thickness.
 
 We do not filter for sedimentary rock in the URL. A Macrostrat lithology
 filter keeps a unit if *any* of its rocks match, so a unit that is half
@@ -137,11 +137,11 @@ rock type with a proportion, for example
 We count sedimentary rocks and *metasedimentary* rocks (sedimentary
 rocks that have been metamorphosed, such as quartzite, slate, and
 marble). Including metasedimentary rock is important for the
-Precambrian, where many sedimentary rocks have been metamorphosed.
+Precambrian, where many sedimentary rocks have been altered.
 Volcanic and plutonic rocks are not counted.
 
 The thickness of each unit is multiplied by the fraction of its rock
-types that count. A unit that is 17% tuff contributes 83% of its
+types that count. A unit that is sedimentary but contains 17% tuff contributes 83% of its
 thickness. The proportions are rescaled to add to 1.
 
 ``` r
@@ -371,7 +371,7 @@ era_thickness <- column_totals |>
 Avoiding double counting removes 6.4% of the thickness. The thickest
 single column-era is 25,869 m, and 3 columns hold more than 30,000 m
 when all four eras are added together. These are long records rather
-than double counts.
+than double counts and may not directly represent what you'd find if you drilled there.
 
 We now have a table with one row per column and a thickness for each
 era.
@@ -560,15 +560,7 @@ column_long |>
 | Paleozoic   | Winnemucca-battle Mountain Area, Nevada |        24,549 |
 | Precambrian | East Glacier Lake Nahanni               |        25,869 |
 
-Some questions to ask of the four panels:
-
-- Which era has the most columns with a record, and which has the most
-  gray?
-- Where do the thickest columns sit relative to the old, stable interior
-  of the continent and its edges?
-- Do the thick regions move from one era to the next?
-
-<!-- AUTHOR TODO: after knitting, replace the questions above or add a short paragraph with what you see in the figure and table. Nothing in this draft interprets the actual results yet. -->
+Our four panels tell us a story of changing loci of deposition through time and the record of both tectonics and sea level change across North America. For example, we see a major shift in sedimentation towards the Gulf coast during the Mesozoic and Cenozoic. This is happening as the Gulf opens and sea level falls from Mesozoic highs.
 
 ## Some cautions
 
