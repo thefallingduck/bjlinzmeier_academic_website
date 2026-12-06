@@ -1,7 +1,7 @@
 ---
 title: "Mapping rock thickness through time with Macrostrat columns"
 summary: "Use two Macrostrat API calls in R, one for the thickness of sedimentary units and one for the column outlines, then bind them by column ID to map the Precambrian, Paleozoic, Mesozoic and Cenozoic."
-date: 2026-11-04
+date: 2026-12-06
 draft: false
 authors:
   - me
@@ -45,7 +45,7 @@ library(rnaturalearthdata)
 
 ## Call 1: the column outlines
 
-The `/columns` route returns one polygon for each column. Using `format=geojson_bare` returns GeoJSON that `read_sf()` can read directly. The `projects` variable selects Macrostrat projects, which cover broad regions. I use projects 1 and 7, but you can change these IDs.
+The `/columns` route returns one polygon for each column. Using `format=geojson_bare` returns GeoJSON that `read_sf()` can read directly. The `projects` variable selects Macrostrat projects, which cover broad regions. I use projects 1 and 7, but you can change these IDs. These projects generally cover the main Macrostrat project data.
 
 The download is saved to a local file the first time the code runs. After that the code reads the saved copy so we are not calling the API every time we knit.
 
@@ -84,7 +84,7 @@ This returns `r nrow(columns)` columns. We only use the ID (`col_id`), the name,
 
 ## Call 2: the units
 
-Next we get every unit in the same projects from the `/units` route. Adding `response=long` returns the fields we need: the top and bottom ages in millions of years (`t_age`, `b_age`), the thickness, the rock types in the unit, and the units directly above and below it. Macrostrat stores both a maximum (`max_thick`) and a minimum (`min_thick`) thickness for each unit. I use the maximum here. To use the minimum, change `thickness_field`.
+Next we get every unit in the same projects from the `/units` route. Adding `response=long` returns the fields we need: the top and bottom ages in millions of years (`t_age`, `b_age`), the thickness, the rock types in the unit, and the units directly above and below it. Macrostrat stores both a maximum (`max_thick`) and a minimum (`min_thick`) thickness for each unit. I use the maximum here. To use the minimum, change `thickness_field`. Some of the Precambrian rocks may not have a minimum thickness.
 
 We do not filter for sedimentary rock in the URL. A Macrostrat lithology filter keeps a unit if *any* of its rocks match, so a unit that is half basalt would still be returned. The filter also removes neighboring units that we need later to work out how units are stacked. Instead, we download all units and sort them in R.
 
@@ -107,9 +107,9 @@ units_raw <- read_csv(units_file, show_col_types = FALSE) |>
 
 ## Keep only the sedimentary part of each unit
 
-Many units contain more than one rock type. The `lith` field lists each rock type with a proportion, for example `shale siliciclastic sedimentary ~ 0.83 | tuff volcanic igneous ~ 0.17`. We count sedimentary rocks and *metasedimentary* rocks (sedimentary rocks that have been metamorphosed, such as quartzite, slate, and marble). Including metasedimentary rock is important for the Precambrian, where many sedimentary rocks have been metamorphosed. Volcanic and plutonic rocks are not counted.
+Many units contain more than one rock type. The `lith` field lists each rock type with a proportion, for example `shale siliciclastic sedimentary ~ 0.83 | tuff volcanic igneous ~ 0.17`. We count sedimentary rocks and *metasedimentary* rocks (sedimentary rocks that have been metamorphosed, such as quartzite, slate, and marble). Including metasedimentary rock is important for the Precambrian, where many sedimentary rocks have been altered. Volcanic and plutonic rocks are not counted.
 
-The thickness of each unit is multiplied by the fraction of its rock types that count. A unit that is 17% tuff contributes 83% of its thickness. The proportions are rescaled to add to 1.
+The thickness of each unit is multiplied by the fraction of its rock types that count. A unit that is sedimentary but contains 17% tuff contributes 83% of its thickness. The proportions are rescaled to add to 1.
 
 ```{r lith}
 sed_share <- function(lith) {
@@ -289,7 +289,7 @@ era_thickness <- column_totals |>
   filter(thickness > 0)
 ```
 
-Avoiding double counting removes `r round(100 * (1 - sum(unlist(column_totals[era_names])) / sum(unlist(column_naive[era_names]))), 1)`% of the thickness. The thickest single column-era is `r format(round(max(unlist(column_totals[era_names]))), big.mark = ",")` m, and `r sum(rowSums(column_totals[era_names]) > 30000)` columns hold more than 30,000 m when all four eras are added together. These are long records rather than double counts.
+Avoiding double counting removes `r round(100 * (1 - sum(unlist(column_totals[era_names])) / sum(unlist(column_naive[era_names]))), 1)`% of the thickness. The thickest single column-era is `r format(round(max(unlist(column_totals[era_names]))), big.mark = ",")` m, and `r sum(rowSums(column_totals[era_names]) > 30000)` columns hold more than 30,000 m when all four eras are added together. These are long records rather than double counts and may not directly represent what you'd find if you drilled there.
 
 We now have a table with one row per column and a thickness for each era.
 
@@ -441,13 +441,7 @@ column_long |>
                col.names = c("Era", "Column", "Thickness (m)"))
 ```
 
-Some questions to ask of the four panels:
-
-- Which era has the most columns with a record, and which has the most gray?
-- Where do the thickest columns sit relative to the old, stable interior of the continent and its edges?
-- Do the thick regions move from one era to the next?
-
-<!-- AUTHOR TODO: after knitting, replace the questions above or add a short paragraph with what you see in the figure and table. Nothing in this draft interprets the actual results yet. -->
+Our four panels tell us a story of changing loci of deposition through time and the record of both tectonics and sea level change across North America. For example, we see a major shift in sedimentation towards the Gulf coast during the Mesozoic and Cenozoic. This is happening as the Gulf opens and sea level falls from Mesozoic highs.
 
 ## Some cautions
 

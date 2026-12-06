@@ -1,7 +1,7 @@
 ---
 title: "Mapping rock thickness through time with Macrostrat columns"
 summary: "Use two Macrostrat API calls in R, one for the thickness of sedimentary units and one for the column outlines, then bind them by column ID to map the Precambrian, Paleozoic, Mesozoic and Cenozoic."
-date: 2026-11-04
+date: 2026-12-06
 draft: false
 authors:
   - me
