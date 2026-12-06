@@ -134,16 +134,24 @@ units_all <- units_raw |>
   )
 ```
 
-Some units are a single entry in their column, with no units recorded above or below them, and a very large maximum thickness. For example, the Neruokpuk Formation is listed at 13,400 m in four columns in the Yukon and Mackenzie area, and the Red Clastics at 12,000 m in four columns in Iowa. These values look like the maximum for a whole basin copied into each column, so I leave out lone units thicker than 10,000 m. You can change this limit with `lone_limit`.
+Some units have a very large maximum thickness and no sedimentary units recorded above or below them in their column. For example, the Neruokpuk Formation is listed at 13,400 m in four columns in the Yukon and Mackenzie area, and the Red Clastics at 12,000 m in four columns in Iowa. These values look like the maximum for a whole basin copied into each column, so I leave out lone units thicker than 10,000 m. You can change this limit with `lone_limit`.
 
 ```{r lone}
 lone_limit <- 10000
 
-no_links <- function(x) is.na(x) | x %in% c("", "0")
+# IDs of units that contain some sedimentary or metasedimentary rock
+sed_ids <- units_all$unit_id[units_all$share > 0]
+
+# TRUE if any unit in a list like "8959,8960" is one of those
+links_sed <- function(x) {
+  vapply(strsplit(coalesce(as.character(x), ""), ",", fixed = TRUE),
+         function(v) any(suppressWarnings(as.integer(v)) %in% sed_ids),
+         logical(1))
+}
 
 units_all <- units_all |>
   mutate(
-    lone_giant = no_links(units_above) & no_links(units_below) &
+    lone_giant = !links_sed(units_above) & !links_sed(units_below) &
       coalesce(thick, 0) > lone_limit,
     usable = usable & !lone_giant,
     sed_thick = if_else(usable, thick * share, 0)
@@ -447,7 +455,7 @@ Some questions to ask of the four panels:
 - **Even spreading** of a unit's thickness across its age range is an assumption, as described above.
 - **Columns are composites.** A column summarizes the geology of an area and may blend several local sections, so it is a regional picture, not a drill hole.
 - **Sedimentary** here means the sedimentary and metasedimentary share of each unit, using the rock proportions the database lists. Volcanic and plutonic rock is left out, and a unit with no rock type recorded counts as zero.
-- **Lone units thicker than `r format(lone_limit, big.mark = ",")` m** are left out, as described above. A real thick unit with no neighbors recorded would also be dropped.
+- **Lone units thicker than `r format(lone_limit, big.mark = ",")` m** are left out, as described above. A real thick unit with no sedimentary neighbors recorded would also be dropped.
 - **Double counting** is handled by taking the thickest stack of units in each section. Separate sections of one column that cover the same span of time are still added together. That affects very little rock (under about 1% of the total), but it is not zero.
 - **Gray is not zero.** It means no sedimentary rock is recorded for that era in the database.
 
