@@ -17,28 +17,27 @@ output:
     preserve_yaml: true
 ---
 
-A [Macrostrat](https://macrostrat.org/) *column* is a stack of rock
-units that represents the geology beneath one place on the map. Each
-unit in the stack has a thickness and an age range, which means we can
-ask a simple question of every column at once: **how much sedimentary
-rock was laid down there during each era?**
+The [Macrostrat database](https://macrostrat.org/) organizes the rock
+record into *columns*. Each column is a stack of rock units for one
+area, and each unit has an age range and a thickness. This means we can
+map how much sedimentary rock accumulated in each column during each era
+of Earth history.
 
-The trick is that Macrostrat keeps the numbers and the map shapes in
-different places. The `/units` route knows how thick each unit is and
-when it formed, but it does not return outlines. The `/columns` route
-returns the outline of every column, but not the rock inside it. In this
-post we make one call to each, do the thickness arithmetic on the units,
-and then bind the result to the column outlines using the column ID that
-both calls share. If you read my earlier post on [making a geological
-map with Macrostrat and
-ggplot](/blog/making-a-geological-map-with-macrostrat-and-ggplot/), this
-one uses the same tools but swaps a single formation for every column in
-the database.
+The thickness data and the column outlines come from two different parts
+of the [API](https://macrostrat.org/api/v2). The `/units` route returns
+the age and thickness of each unit but no outlines. The `/columns` route
+returns the outline of each column but no rock data. In this post we
+call each one, calculate thickness by era from the units, and then join
+the result to the outlines using the column ID (`col_id`). This builds
+on my earlier post on [making a geological map with Macrostrat and
+ggplot](/blog/making-a-geological-map-with-macrostrat-and-ggplot/).
 
 ## Load the packages
 
-We use `sf` for the spatial data and `ggplot2` for the maps. The basemap
-comes from [Natural Earth](https://www.naturalearthdata.com/).
+First we load the packages. We use `sf` for the spatial data, `ggplot2`
+for the maps, and a few `tidyverse` packages to organize the data. The
+basemap uses data from [Natural
+Earth](https://www.naturalearthdata.com/).
 
 ``` r
 library(ggplot2)
@@ -53,14 +52,15 @@ library(rnaturalearthdata)
 
 ## Call 1: the column outlines
 
-The `/columns` route returns one polygon per column. Asking for
-`format=geojson_bare` hands back plain GeoJSON that `read_sf()` can read
-directly. Here `projects` selects Macrostrat projects, which are broad
-geographic regions; I use projects 1 and 7, but you can add or remove
+The `/columns` route returns one polygon for each column. Using
+`format=geojson_bare` returns GeoJSON that `read_sf()` can read
+directly. The `projects` variable selects Macrostrat projects, which
+cover broad regions. I use projects 1 and 7, but you can change these
 IDs.
 
-Downloading the same data every time you knit is slow and unkind to the
-server, so we save a local copy the first time and reuse it afterwards.
+The download is saved to a local file the first time the code runs.
+After that the code reads the saved copy so we are not calling the API
+every time we knit.
 
 ``` r
 dir.create("data", showWarnings = FALSE)
@@ -93,25 +93,24 @@ columns <- read_sf(columns_file) |>
 stopifnot(!anyDuplicated(columns$col_id))
 ```
 
-That gives us 1013 columns. Each has an ID (`col_id`), a name, and an
-outline. The outlines are all we take from this call.
+This returns 1013 columns. We only use the ID (`col_id`), the name, and
+the outline from this call.
 
 ## Call 2: the units
 
-Now we ask the `/units` route for every unit in the same projects. The
-`response=long` option adds the fields we need: the top and bottom ages
-in millions of years (`t_age`, `b_age`), the thickness in meters, the
-list of rock types in the unit, and which units sit directly above and
-below it. Thickness can vary across a column’s area, so the database
-stores a maximum (`max_thick`) and a minimum (`min_thick`). I use the
-maximum here, and you can switch to the minimum by changing
-`thickness_field`.
+Next we get every unit in the same projects from the `/units` route.
+Adding `response=long` returns the fields we need: the top and bottom
+ages in millions of years (`t_age`, `b_age`), the thickness, the rock
+types in the unit, and the units directly above and below it. Macrostrat
+stores both a maximum (`max_thick`) and a minimum (`min_thick`)
+thickness for each unit. I use the maximum here. To use the minimum,
+change `thickness_field`.
 
-Notice that the URL does not ask for sedimentary rock. A Macrostrat
-filter keeps a unit if *any* of its rocks match, so a “sedimentary”
-filter still returns a unit that is half volcanic, and it would hide the
-neighboring units we need to understand how the rock is stacked. So we
-download everything and do the sorting ourselves.
+We do not filter for sedimentary rock in the URL. A Macrostrat lithology
+filter keeps a unit if *any* of its rocks match, so a unit that is half
+basalt would still be returned. The filter also removes neighboring
+units that we need later to work out how units are stacked. Instead, we
+download all units and sort them in R.
 
 ``` r
 thickness_field <- "max_thick"
@@ -132,20 +131,18 @@ units_raw <- read_csv(units_file, show_col_types = FALSE) |>
 
 ## Keep only the sedimentary part of each unit
 
-Many units are a mixture. The `lith` field lists each rock type with a
-proportion, for example
+Many units contain more than one rock type. The `lith` field lists each
+rock type with a proportion, for example
 `shale siliciclastic sedimentary ~ 0.83 | tuff volcanic igneous ~ 0.17`.
-We count a rock type if it is sedimentary, or if it is
-*metasedimentary*: a sedimentary rock that has been squeezed and heated,
-such as quartzite, slate or marble. That matters for old rocks. Many
-Precambrian sediments have been metamorphosed, so counting only
-unaltered sedimentary rock would erase them from the map. Volcanic and
-plutonic rock does not count.
+We count sedimentary rocks and *metasedimentary* rocks (sedimentary
+rocks that have been metamorphosed, such as quartzite, slate, and
+marble). Including metasedimentary rock is important for the
+Precambrian, where many sedimentary rocks have been metamorphosed.
+Volcanic and plutonic rocks are not counted.
 
-Each unit’s thickness is multiplied by the share of its rock types that
-qualify, so a unit that is 17% tuff contributes 83% of its thickness. I
-scale the proportions so they add up to 1, which assumes the rock types
-that were not listed look like the ones that were.
+The thickness of each unit is multiplied by the fraction of its rock
+types that count. A unit that is 17% tuff contributes 83% of its
+thickness. The proportions are rescaled to add to 1.
 
 ``` r
 sed_share <- function(lith) {
@@ -166,30 +163,77 @@ units_all <- units_raw |>
     share  = sed_share(coalesce(lith, "")),
     thick  = .data[[thickness_field]],
     usable = coalesce(!is.na(t_age) & !is.na(b_age) & !is.na(thick) &
-                        thick > 0 & t_age >= 0 & b_age > t_age, FALSE),
-    sed_thick = if_else(usable, thick * share, 0)
+                        thick > 0 & t_age >= 0 & b_age > t_age, FALSE)
   )
 ```
 
-Of the 24,939 units, 19,179 have usable ages and thickness and at least
-some sedimentary or metasedimentary rock. 1,011 of them are mixtures, so
-only part of their thickness counts. Each one carries the `col_id` of
-the column it belongs to, and that ID is the only thing that connects it
-to an outline.
+Some units have a very large maximum thickness and no sedimentary units
+recorded above or below them in their column. For example, the Neruokpuk
+Formation is listed at 13,400 m in four columns in the Yukon and
+Mackenzie area, and the Red Clastics at 12,000 m in four columns in
+Iowa. These values look like the maximum for a whole basin copied into
+each column, so I leave out lone units thicker than 10,000 m. You can
+change this limit with `lone_limit`.
+
+``` r
+lone_limit <- 10000
+
+# IDs of units that contain some sedimentary or metasedimentary rock
+sed_ids <- units_all$unit_id[units_all$share > 0]
+
+# TRUE if any unit in a list like "8959,8960" is one of those
+links_sed <- function(x) {
+  vapply(strsplit(coalesce(as.character(x), ""), ",", fixed = TRUE),
+         function(v) any(suppressWarnings(as.integer(v)) %in% sed_ids),
+         logical(1))
+}
+
+units_all <- units_all |>
+  mutate(
+    lone_giant = !links_sed(units_above) & !links_sed(units_below) &
+      coalesce(thick, 0) > lone_limit,
+    usable = usable & !lone_giant,
+    sed_thick = if_else(usable, thick * share, 0)
+  )
+
+units_all |>
+  filter(lone_giant) |>
+  select(col_id, unit_name, t_age, b_age, max_thick)
+```
+
+    ## # A tibble: 12 × 5
+    ##    col_id unit_name                t_age b_age max_thick
+    ##     <dbl> <chr>                    <dbl> <dbl>     <dbl>
+    ##  1    322 Kuskokwim Gp              89.8  110.     12000
+    ##  2   1473 Neruokpuk Fm             591.   643.     13400
+    ##  3   1474 Neruokpuk                591.   643.     13400
+    ##  4   1646 Neruokpuk Fm             591.   643.     13400
+    ##  5   1647 Neruokpuk Fm             656.   720      13400
+    ##  6    799 Seal Lake                902.   951.     10400
+    ##  7     80 Red Clastics            1000   1140      12000
+    ##  8     89 Red Clastics            1040   1060      12000
+    ##  9     81 Red Clastics            1040   1120      12000
+    ## 10     88 Red Clastics            1060   1080      12000
+    ## 11     81 Chengwatana Volcanic Gp 1130   1160      15000
+    ## 12     80 Chengwatana Volcanic Gp 1144   1210      15000
+
+Of the 24,939 units, 19,169 have usable ages and thickness and at least
+some sedimentary or metasedimentary rock. 1,010 of them are mixtures, so
+only part of their thickness counts. Each unit has the `col_id` of its
+column, which is what we use to connect it to an outline.
 
 ## Slice the thickness by era
 
-Here is the one idea worth slowing down for. A unit does not always sit
-neatly inside one era. A 400 m limestone that ran from 300 to 200
-million years ago spans the Paleozoic and the Mesozoic. We share its
-thickness between the two eras in proportion to how much of its time
-span falls in each: the Mesozoic starts at about 251.9 Ma, so 48.1 of
-the 100 million years (48%) are Paleozoic and 52% are Mesozoic, which
-puts about 192 m in the Paleozoic and 208 m in the Mesozoic.
+Some units span the boundary between two eras. For example, a 400 m
+limestone that ran from 300 to 200 million years ago spans the Paleozoic
+and the Mesozoic. We split its thickness between the two eras based on
+how much of its age range falls in each. The Mesozoic starts at about
+251.9 Ma, so 48.1 of the 100 million years (48%) are Paleozoic and 52%
+are Mesozoic, which puts about 192 m in the Paleozoic and 208 m in the
+Mesozoic.
 
-This assumes the rock accumulated at a steady rate, which is rarely
-exactly true, but it is a fair first approximation and it keeps every
-meter of rock accounted for.
+This assumes the rock accumulated at a constant rate. That is rarely
+true, but it is a reasonable first approximation.
 
 ``` r
 eras <- tibble(
@@ -216,8 +260,8 @@ for (i in seq_len(nrow(eras))) {
 }
 ```
 
-A quick check that we did not create or lose any rock: the era pieces
-should add back up to the sedimentary thickness we started with.
+We check that the era thicknesses add back up to the total sedimentary
+thickness.
 
 ``` r
 stopifnot(isTRUE(all.equal(sum(as.matrix(units_era[, era_names])),
@@ -226,22 +270,20 @@ stopifnot(isTRUE(all.equal(sum(as.matrix(units_era[, era_names])),
 
 ## Do not count the same rock twice
 
-Adding up every unit in a column sounds right, but it overcounts.
-Macrostrat sometimes lists units that occupy the *same* place in the
-stack: a formation and the members inside it, or neighbors that are the
-same layer of rock in different places (lateral equivalents). The Ridge
-Basin column in California is a good example. Three units (Violin
-Breccia, Peace Valley Formation and Ridge Route Formation) all formed
-between 4.9 and 8.3 million years ago, 8,000 to 10,000 m each, side by
-side. Adding them gives about 26,000 m of rock for a stretch of time
-that only has room for one of them.
+Adding up every unit in a column overestimates thickness. Some units in
+Macrostrat occupy the *same* position in the stack, such as a formation
+and its members, or lateral equivalents. The Ridge Basin column in
+California is an example. Three units (Violin Breccia, Peace Valley
+Formation and Ridge Route Formation) all formed between 4.9 and 8.3
+million years ago, 8,000 to 10,000 m each. Adding them gives about
+26,000 m of rock for an interval that is represented by only one of them
+at any place.
 
-The database does record how units are stacked: each unit lists the
-units directly above and below it. That lets us treat each section of a
-column as a set of possible paths from top to bottom. The thickness of
-the section is the thickest path, not the sum of everything. Units that
-sit side by side are alternatives on different paths, and only the
-thickest one is counted.
+Each unit in the database lists the units directly above and below it.
+We use this to find every path from the top to the bottom of each
+section, and we use the thickest path as the thickness of the section.
+Units that are side by side fall on different paths, so only one of them
+is counted.
 
 ``` r
 parse_ids <- function(x) {
@@ -293,9 +335,9 @@ for (u in bottom_up) {
 }
 ```
 
-Now we take the thickest path in each section, and add up the sections
-in each column. Sections of one column are separate chunks of the
-record, usually from different time intervals, so they can be added.
+Then we take the thickest path in each section and add the sections
+together for each column. Sections in a column usually cover different
+time intervals, so they can be added.
 
 ``` r
 section_thickness <- units_era |>
@@ -326,15 +368,13 @@ era_thickness <- column_totals |>
   filter(thickness > 0)
 ```
 
-Avoiding double counting removes 6.3% of the thickness. The thickest
+Avoiding double counting removes 6.4% of the thickness. The thickest
 single column-era is 25,869 m, and 3 columns hold more than 30,000 m
-when all four eras are added together. Those are long records (for
-example, several thick Neoproterozoic formations stacked one above the
-other), not double counts.
+when all four eras are added together. These are long records rather
+than double counts.
 
-At this point we have a plain table with no geography in it: one row per
-column, with a thickness for each era, which is the shape we need for
-the join.
+We now have a table with one row per column and a thickness for each
+era.
 
 ``` r
 # an era with no sedimentary rock in a column is "no record", not zero
@@ -356,9 +396,8 @@ head(column_thickness)
 
 ## Bind the thickness to the outlines
 
-This is the step where the two calls meet. We keep every column outline
-from call 1 and attach the thickness columns from call 2, matching on
-`col_id`. Columns with no sedimentary units simply end up with missing
+Now we join the thickness table to the column outlines using `col_id`.
+We keep every outline. Columns with no sedimentary units get missing
 values.
 
 ``` r
@@ -367,8 +406,7 @@ column_map <- columns |>
   left_join(column_thickness, by = "col_id")
 ```
 
-It is worth checking that the two calls agree before trusting the map.
-Three things can go wrong, and each is easy to count.
+Before making the map, we check that the two calls agree.
 
 ``` r
 # units with some sedimentary rock whose column has no outline in the columns call
@@ -390,21 +428,18 @@ stopifnot(isTRUE(all.equal(joined_total, sum(kept$thickness))))
 ```
 
 Here 0 units belong to a column that the columns call did not return,
-and 66 columns have an outline but no sedimentary rock. Both are
-expected to be small, but they are worth knowing about. Orphan units
-usually mean the two calls were filtered differently (for example,
-different `projects`), and empty columns will show up as gray on the
-map.
+and 66 columns have an outline but no sedimentary rock. Orphan units
+usually mean the two calls used different filters, such as different
+`projects`. Empty columns are gray on the map.
 
 ## Make the four-panel map
 
-`facet_wrap()` wants one row per column per era, so the last data step
-turns the four thickness columns into rows. The outline is repeated for
-each era. Thickness varies by orders of magnitude, so we also group it
-into bins. A column with no sedimentary rock recorded for an era gets
-its own gray category. This matters: “no record” is not the same as
-“zero rock”, because a gap could mean the rock was never deposited, was
-eroded away, or simply has not been entered in the database yet.
+To make one panel per era with `facet_wrap()`, we need one row for each
+column and era. Thickness varies by orders of magnitude, so we group it
+into bins. Columns with no sedimentary rock for an era are gray (“No
+record”). No record is not the same as zero thickness. The rock may
+never have been deposited, may have been eroded, or may not be in the
+database.
 
 ``` r
 bin_breaks <- c(0, 100, 500, 1000, 2500, 5000, 10000, 20000, Inf)
@@ -426,12 +461,9 @@ column_long <- column_map |>
 stopifnot(nrow(column_long) == 4 * nrow(columns))
 ```
 
-The outlines stay in latitude and longitude, and `coord_sf()` projects
-them for us. We use a Lambert azimuthal equal-area projection because we
-are comparing how much rock covers the map in each panel, and a
-projection that stretches high latitudes would exaggerate the northern
-columns. The map extent is set by hand in projected meters, so you can
-zoom in or out by editing four numbers.
+We use a Lambert azimuthal equal-area projection so that columns at high
+latitude are not stretched. `coord_sf()` projects the outlines, and the
+map extent is set in projected meters with `map_xlim` and `map_ylim`.
 
 ``` r
 laea <- "+proj=laea +lat_0=35 +lon_0=-100 +datum=WGS84"
@@ -474,14 +506,13 @@ thickness_map
 
 ![](index_files/figure-gfm/map-1.png)<!-- -->
 
-The theme settings come *after* `theme_bw()`, because a complete theme
-added last would overwrite everything set before it.
+Note that the `theme()` settings come after `theme_bw()`. A complete
+theme like `theme_bw()` overwrites any settings that come before it.
 
 ## What does each era look like?
 
-The map is the quickest summary, but a table helps you compare the
-panels. For each era it lists how many columns have any sedimentary
-record and how thick the record gets.
+This table summarizes each era: how many columns have a record, and the
+median and maximum thickness.
 
 ``` r
 era_summary <- column_long |>
@@ -503,12 +534,12 @@ eras |>
 
 | Era         | Columns with record | Median thickness (m) | Maximum thickness (m) |
 |:------------|--------------------:|---------------------:|----------------------:|
-| Precambrian |                 299 |                1,725 |                25,869 |
+| Precambrian |                 291 |                1,524 |                25,869 |
 | Paleozoic   |                 659 |                2,532 |                24,549 |
 | Mesozoic    |                 495 |                1,660 |                20,644 |
 | Cenozoic    |                 505 |                  630 |                15,617 |
 
-And here is the thickest column for each era.
+This table lists the thickest column in each era.
 
 ``` r
 column_long |>
@@ -553,6 +584,9 @@ Some questions to ask of the four panels:
   of each unit, using the rock proportions the database lists. Volcanic
   and plutonic rock is left out, and a unit with no rock type recorded
   counts as zero.
+- **Lone units thicker than 10,000 m** are left out, as described above.
+  A real thick unit with no sedimentary neighbors recorded would also be
+  dropped.
 - **Double counting** is handled by taking the thickest stack of units
   in each section. Separate sections of one column that cover the same
   span of time are still added together. That affects very little rock
@@ -562,7 +596,7 @@ Some questions to ask of the four panels:
 
 ## Try it yourself
 
-Everything above can be changed with a single edit:
+You can change the map with a few edits:
 
 - Change which rock counts by editing `sed_share()` (for example, count
   only carbonates), or add `&environ_class=marine` to the units URL to
@@ -576,4 +610,4 @@ Everything above can be changed with a single edit:
 
 The [columns](https://macrostrat.org/api/columns) and
 [units](https://macrostrat.org/api/v2/units) pages document every filter
-you can use. If you make a map from this, I would like to see it.
+you can use. If you make a map with this code, I would like to see it.
